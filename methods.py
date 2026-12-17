@@ -63,6 +63,134 @@ METHODS = [
              "timeout is where the memory goes. Overlapping offsets are the classic "
              "teardrop shape - modern stacks handle it, middleboxes still choke."},
 
+    # ---------------------------------------------------------------- L4 protocol / game
+    {"key": "homehold", "layer": "l4", "label": "Home UDP flood", "port": 80, "needs": "none",
+     "desc": "UDP flood aimed at home connections and consumer NAT routers: randomized "
+             "payload sizes (64-1024 bytes) so every datagram costs a fresh NAT binding "
+             "and a per-flow control-plane lookup on the router, not just a line-rate drop."},
+
+    {"key": "tcpboom", "layer": "l4", "label": "TCP BGP flood", "port": 80, "needs": "linux-root",
+     "desc": "Spoofed raw TCP flood built for BGP/CIDR targets [CIDR]. Rotates SYN, ACK "
+             "and PSH+ACK segments with randomized options and TTL across every IP in the "
+             "target range, so the edge sees one flow per spoofed source instead of one "
+             "rate-limit key."},
+
+    {"key": "discord", "layer": "l4", "label": "Discord RTC flood", "port": 50000,
+     "needs": "linux-root",
+     "desc": "Spoofed raw-socket + RTC datagram saturation: STUN binding requests and "
+             "RTP-shaped media packets with rotating sequence/timestamp/SSRC fields against "
+             "the Discord voice/media port (default 50000). Dynamic payload lengths keep "
+             "per-packet signatures from matching."},
+
+    {"key": "openvpn", "layer": "l4", "label": "OpenVPN auth flood", "port": 1194,
+     "needs": "none",
+     "desc": "OpenVPN P_CONTROL_HARD_RESET_CLIENT_V2/V3 handshake packets with fresh "
+             "64-bit session IDs at line rate. Every packet forces the server to allocate "
+             "a half-created TLS session before authentication ever happens."},
+
+    {"key": "udpcustom", "layer": "l4", "label": "UDP custom payload", "port": 80,
+     "needs": "none",
+     "desc": "UDP flood sending a user-supplied payload (--payload, plain text or "
+             "hex:0a1b...). Same socket path as the standard UDP flood; the payload is "
+             "what makes it useful against protocol filters that match a known body."},
+
+    {"key": "tcprdp", "layer": "l4", "label": "RDP flood", "port": 3389, "needs": "linux-root",
+     "desc": "Spoofed raw TCP PSH+ACK carrying an X.224/RDP Connection Request (TPKT + "
+             "CR, TLS/CredSSP negotiation bits and an optional mstshash cookie) at the RDP "
+             "port. The service allocates per-connection state on every segment before the "
+             "RDP stack rejects the bogus flow."},
+
+    {"key": "tcp-moje", "layer": "l4", "label": "Minecraft Java ping", "port": 25565,
+     "needs": "none",
+     "desc": "Real TCP connections carrying the Minecraft Java handshake (protocol 767) "
+             "plus a status request or login start. Every connection runs the server's "
+             "status ping / login tick handler; close on the first response."},
+
+    {"key": "samp", "layer": "l4", "label": "SA-MP query flood", "port": 7777, "needs": "none",
+     "desc": "SA-MP server query packets (ip:port + 'SAMP' + random 4-byte suffix, plus "
+             "0x0c-prefixed and rcon variants). Each one forces the server to build and "
+             "serialise its player/server info response."},
+
+    {"key": "gmod", "layer": "l4", "label": "Garry's Mod A2S", "port": 27015, "needs": "none",
+     "desc": "Source engine query floods aimed at Garry's Mod and Source dedicated "
+             "servers: A2S_INFO, A2S_RULES, A2S_PLAYER and server-query challenge packets "
+             "rotated per datagram."},
+
+    {"key": "ssh", "layer": "l4", "label": "SSH banner flood", "port": 22, "needs": "linux-root",
+     "desc": "Spoofed raw TCP PSH+ACK with rotating SSH client identification strings "
+             "(OpenSSH, PuTTY, libssh, Paramiko, Dropbear, FreeBSD, Cisco, RomSSH). Forces "
+             "banner exchange and pre-auth key-exchange state on the SSH daemon."},
+
+    {"key": "tcpbypass", "layer": "l4", "label": "TCP auth bypass", "port": 80,
+     "needs": "linux-root",
+     "desc": "Raw TCP ACK/PSH flood with a spoofed source and no handshake. Stateless TCP "
+             "authentication middleboxes only classify flows they saw complete a handshake; "
+             "these segments bypass that state table and hit the origin stack directly."},
+
+    {"key": "udpbypass", "layer": "l4", "label": "UDP bypass (small)", "port": 80,
+     "needs": "none",
+     "desc": "Mass randomized UDP datagrams, small packet sizes (32-256 bytes) with "
+             "rotating random payloads. Keeps the target's PPS and flow tables full while "
+             "each packet stays under common per-packet rate limits."},
+
+    {"key": "udpbig", "layer": "l4", "label": "UDP big packet", "port": 80, "needs": "none",
+     "desc": "Mass randomized UDP datagrams with a big payload (default 1400 bytes, up to "
+             "65507 via --size). Maximises bandwidth saturation per syscall on the target's "
+             "ingress path."},
+
+    {"key": "raknet", "layer": "l4", "label": "RakNet query flood", "port": 19132,
+     "needs": "none",
+     "desc": "RakNet offline query flood across protocol versions (4.0, 4.08i, pre-4.0, "
+             "4.082): unconnected ping packets with the RakNet offline magic, rotating "
+             "timestamp/GUID layouts. Hits Minecraft Bedrock and RakNet game servers."},
+
+    {"key": "game", "layer": "l4", "label": "Multi-game query", "port": 27015,
+     "needs": "none",
+     "desc": "Mixed multi-query UDP flood rotating Source A2S, RakNet, SA-MP, Quake3 and "
+             "FiveM queries plus dynamic random string payloads. Targets game servers "
+             "whose unauthenticated query handler is the most expensive path."},
+
+    {"key": "fivem", "layer": "l4", "label": "FiveM query auth", "port": 30120,
+     "needs": "none",
+     "desc": "FiveM/CitizenFX dynamic query authentication flood: getinfo / getstatus / "
+             "getchallenge with fresh random challenge tokens plus Source A2S_INFO and "
+             "CitizenFX binary probes, rotated per datagram."},
+
+    {"key": "ovh", "layer": "l4", "label": "OVH-bypass TCP", "port": 80, "needs": "linux-root",
+     "desc": "Spoofed raw TCP flood built to slip OVH-style anti-DDoS filters: rotating "
+             "TCP flags (SYN/ACK/PSH+ACK/RST), randomized TTL, window and option blocks per "
+             "packet, source spread across the spoof pool."},
+
+    {"key": "socket", "layer": "l4", "label": "TCP protocol chaos", "port": 80,
+     "needs": "linux-root",
+     "desc": "Raw TCP socket multi-vector: PSH+ACK with protocol-confusion payloads (TLS "
+             "ClientHello fragments, HTTP requests, SSH banners, RDP CR, random binary) and "
+             "randomized TCP options/seq to beat static DPI signatures."},
+
+    {"key": "tcp-godly", "layer": "l4", "label": "TCP Godly (PSH+C)", "port": 80,
+     "needs": "linux-root",
+     "desc": "Pure handshake-bypass TCP flood: no SYN, just crafted PSH+ACK segments "
+             "carrying a data payload with random seq/ack, window and options. Stateful "
+             "auth proxies that expect a completed handshake never get a flow to classify."},
+
+    {"key": "udp-gbps", "layer": "l4", "label": "UDP MTU deluge", "port": 80, "needs": "none",
+     "desc": "MTU-scaled UDP deluge: 1472-byte datagrams (or --size) at line rate, each "
+             "the largest payload that fits a 1500-byte Ethernet frame without IP "
+             "fragmentation, maximising ingress bandwidth per packet."},
+
+    {"key": "udp-pps", "layer": "l4", "label": "UDP micro-packet PPS", "port": 80,
+     "needs": "none",
+     "desc": "Randomized micro-packet storms: 8-64 byte UDP datagrams with random "
+             "destination ports, optimized for packets-per-second dominance and per-packet "
+             "processing limits."},
+
+    {"key": "mcje", "layer": "l4", "label": "Minecraft spoofed auth", "port": 25565,
+     "needs": "linux-root",
+     "desc": "Spoofed raw TCP PSH+ACK carrying Minecraft Java handshake/status and "
+             "login-start packets. The server allocates connection state and runs its "
+             "tick-loop login/status handler for a client that never completes the "
+             "handshake."},
+
     # ---------------------------------------------------------------- amplifiers
     {"key": "amp:ntp", "layer": "amp", "label": "NTP monlist", "port": 123,
      "needs": "linux-root", "amp": "ntp", "factor": "200-550x",
@@ -198,7 +326,7 @@ METHODS = [
              "so this holds the connection inside the request handler rather than at the "
              "header parser."},
 
-    {"key": "tls", "layer": "l7", "label": "TLS handshake", "port": 443, "needs": "none",
+    {"key": "tlshand", "layer": "l7", "label": "TLS handshake", "port": 443, "needs": "none",
      "desc": "Completes a full TLS handshake then drops the socket. The server pays an "
              "ECDHE key exchange, a certificate chain and a session allocation for a "
              "connection that never sends a request. Roughly 10-50x the CPU of an HTTP "
@@ -211,6 +339,48 @@ METHODS = [
              "handshake. The strongest single L7 primitive in this file - and every major "
              "HTTP/2 stack patched it in late 2023, so it only pays against unpatched or "
              "unmanaged edges."},
+
+    # ---------------------------------------------------------------- L7 protocol / browser
+    {"key": "http-cf", "layer": "l7", "label": "HTTP Chrome rapid reset", "port": 443,
+     "needs": "none",
+     "desc": "Chrome-grade TLS + cookie persistence driving rapid-reset streams: Chrome "
+             "UA with full sec-ch-ua / sec-fetch header set, ALPN h2 with a per-client "
+             "cookie jar, HEADERS then RST_STREAM on incrementing stream IDs when the h2 "
+             "library is present; HTTP/1.1 keep-alive loop as fallback."},
+
+    {"key": "http-emulate", "layer": "l7", "label": "HTTP Firefox emulate", "port": 443,
+     "needs": "none",
+     "desc": "Firefox-stack emulation with CAPTCHA cookie handling and TLS fingerprint "
+             "shape: Firefox UA, Firefox cipher order, Firefox header set, ALPN h2, "
+             "persistent cookie jar. Responses that set session/challenge cookies get "
+             "those cookies replayed on the next request in the same browser session."},
+
+    {"key": "http-raw", "layer": "l7", "label": "HTTP H1/H2 profiles", "port": 443,
+     "needs": "none",
+     "desc": "H1/H2 request engine with persistent per-client profiles: keeps cookies "
+             "and header order stable for a session, rotates Chrome/Firefox profiles "
+             "between clients, shuffles headers on raw mode, pipelines requests on "
+             "HTTP/1.1 and uses HTTP/2 streams when the server negotiates h2."},
+
+    {"key": "tls", "layer": "l7", "label": "TLS HTTP/2 query", "port": 443, "needs": "none",
+     "desc": "HTTP/2 encrypted TLS queries with rotating User-Agents, Referers and full "
+             "header sets. ALPN h2 with the h2 library when installed, persistent HTTP/1.1 "
+             "over TLS as fallback; each stream is a fresh request against the origin. "
+             "(The old handshake-only flood is now called tlshand.)"},
+
+    {"key": "browser", "layer": "l7", "label": "Browser HTTP/2 flood", "port": 443,
+     "needs": "none",
+     "desc": "Browser-based HTTP/2 flooder bypassing CAPTCHA checks: full Chrome header "
+             "set with sec-ch-ua/sec-fetch, persisted session cookies, challenge cookie "
+             "replay, ALPN h2 with HTTP/1.1 fallback. Each client behaves like one "
+             "long-lived browser session instead of a bare request loop."},
+
+    {"key": "httpsbypass", "layer": "l7", "label": "HTTPS WAF bypass", "port": 443,
+     "needs": "none",
+     "desc": "HTTPS flood built to bypass CDN/WAF fronts such as Cloudflare and DDG: "
+             "shuffled headers, randomized X-Forwarded-For / X-Real-IP / CF-Connecting-IP "
+             "/ True-Client-IP, rotating browser profiles and referers, cache-buster query "
+             "on every request, persistent keep-alive connections."},
 ]
 
 BY_KEY = {m["key"]: m for m in METHODS}

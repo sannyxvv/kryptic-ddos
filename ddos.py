@@ -30,8 +30,8 @@ import engine
 import ui
 from methods import METHODS, LAYER_LABEL, by_key, grouped
 
-RAW = {"syn", "ack", "rst", "fin", "psh", "xmas", "icmp", "frag"}
-VERSION = "2.1"
+RAW = set(engine.RAW_METHODS)
+VERSION = "3.0"
 
 # ----------------------------------------------------------------------------- method sets
 
@@ -57,12 +57,13 @@ def base_cfg(m, target, port, duration):
         "duration": duration or 0,
         "src": None,
         "src_range": None,
-        "size": 1200,
+        "size": 1472 if m["key"] == "udp-gbps" else (1400 if m["key"] == "udpbig" else 1200),
         "amp_port": 0,
         "amp_query": ".",
         "amp_type": 255,
         "reflectors": "reflectors.txt",
         "workers": 8,
+        "payload": None,
     }
     if m["layer"] == "l7":
         cfg.update({"host": None, "tls": False, "path": "/", "host_header": None,
@@ -259,6 +260,8 @@ def _usage_for(m):
         return "url" + tail
     if m["layer"] == "amp":
         return "ip [d]"
+    if m["key"] == "udpcustom":
+        return "ip port [w d] payload"
     return "ip port [w d s]"
 
 
@@ -313,7 +316,10 @@ def _next_steps(state):
         return seq
     if m["layer"] == "amp":
         return ["target", "duration"]
-    return ["target", "port", "workers", "duration"]
+    seq = ["target", "port"]
+    if m["key"] == "udpcustom":
+        seq.append("payload")
+    return seq + ["workers", "duration"]
 
 
 def question_for(state):
@@ -329,6 +335,8 @@ def question_for(state):
         return "ip"
     if step == "port":
         return "port  [%s]" % (m.get("port") or 80)
+    if step == "payload":
+        return "payload  text or hex:0011aabb  [random]"
     if step == "workers":
         return "workers  [8]"
     if step == "duration":
@@ -350,11 +358,19 @@ def _say(state, kind, text):
 
 def _show_methods(state, layer):
     _say(state, "ok", "great, these are the %s methods:" % _layer_title(layer))
-    for m in METHODS:
-        if m["layer"] != layer:
-            continue
-        key = m["key"].split(":", 1)[1] if layer == "amp" else m["key"]
-        _say(state, "info", "  %-11s %-18s %s" % (key, _usage_for(m), m["label"]))
+    names = [m["key"].split(":", 1)[1] if layer == "amp" else m["key"]
+             for m in METHODS if m["layer"] == layer]
+    rows, cur = [], ""
+    for n in names:
+        if cur and len(cur) + 1 + len(n) > 86:
+            rows.append(cur)
+            cur = n
+        else:
+            cur = (cur + " " + n) if cur else n
+    if cur:
+        rows.append(cur)
+    for row in rows:
+        _say(state, "info", "  " + row)
 
 
 def _cfg_from_draft(d):
@@ -371,6 +387,8 @@ def _cfg_from_draft(d):
     else:
         cfg = base_cfg(m, d["target"], d.get("port") or m.get("port"), dur)
         cfg["workers"] = d.get("workers", 8)
+        if m["key"] == "udpcustom":
+            cfg["payload"] = d.get("payload")
     return cfg
 
 
@@ -461,6 +479,15 @@ def answer(state, text):
             _say(state, "err", err)
             return None
         d["port"] = v
+    elif step == "payload":
+        raw = text.strip()
+        if raw.lower().startswith("hex:"):
+            try:
+                bytes.fromhex("".join(raw[4:].split()))
+            except ValueError:
+                _say(state, "err", "hex payload has non-hex characters")
+                return None
+        d["payload"] = raw or None
     elif step == "workers":
         v, err = _int_in(text.strip(), 1, 512, 8, "workers")
         if err:
@@ -690,13 +717,15 @@ def build_parser():
     a4.add_argument("--port", type=int, default=0)
     a4.add_argument("-w", "--workers", type=int, default=8)
     a4.add_argument("--duration", type=int, default=0)
-    a4.add_argument("--size", type=int, default=1200)
+    a4.add_argument("--size", type=int, default=None)
     a4.add_argument("--src")
     a4.add_argument("--src-range")
     a4.add_argument("--amp-port", type=int, default=0)
     a4.add_argument("--amp-query", default=".")
     a4.add_argument("--amp-type", type=int, default=255)
     a4.add_argument("--reflectors", default="reflectors.txt")
+    a4.add_argument("--payload", default=None,
+                    help="udpcustom payload: plain text or hex:0011aabb")
 
     a7 = sub.add_parser("l7", help="application layer")
     _common(a7)
@@ -743,10 +772,12 @@ def main(argv=None):
             cfg["path"] = args.path
     else:
         cfg = base_cfg(m, args.target, args.port, args.duration)
-        cfg.update({"workers": args.workers, "size": args.size, "src": args.src,
-                    "src_range": args.src_range, "amp_port": args.amp_port,
-                    "amp_query": args.amp_query, "amp_type": args.amp_type,
-                    "reflectors": args.reflectors})
+        cfg.update({"workers": args.workers,
+                    "size": args.size if args.size is not None else cfg["size"],
+                    "src": args.src, "src_range": args.src_range,
+                    "amp_port": args.amp_port, "amp_query": args.amp_query,
+                    "amp_type": args.amp_type, "reflectors": args.reflectors,
+                    "payload": args.payload})
 
     res = run_cfg(cfg, theme, plain=plain)
     return 2 if res == "error" else 0
